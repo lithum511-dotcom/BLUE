@@ -10,9 +10,11 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
 import com.example.data.model.SystemConfig
 import com.example.data.model.UiState
+import com.example.data.model.UserContact
 import com.example.data.model.UserDirectoryEntry
 import com.example.data.model.UserPrivateAccount
 import com.example.data.model.UserSession
+import com.google.firebase.messaging.FirebaseMessaging
 import com.example.data.repository.BlueAiRepository
 import com.example.data.repository.MessagingRepository
 import com.example.data.repository.SocialAndAdminRepository
@@ -117,6 +119,10 @@ class MainChatViewModel(
         .catch { err -> if (isPureCancellation(err)) throw err }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val contacts: StateFlow<List<UserContact>> = userRepo.observeContacts(currentUserId)
+        .catch { err -> if (isPureCancellation(err)) throw err }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val systemConfig: StateFlow<SystemConfig?> = socialRepo.observeSystemConfig()
         .catch { err -> if (isPureCancellation(err)) throw err }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
@@ -125,6 +131,13 @@ class MainChatViewModel(
         val user = Firebase.auth.currentUser ?: return
         viewModelScope.launch {
             userRepo.ensureUserBootstrapped(context, user)
+            runCatching {
+                FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                    if (!token.isNullOrBlank()) {
+                        viewModelScope.launch { userRepo.saveFcmToken(token) }
+                    }
+                }
+            }
         }
     }
 
@@ -379,6 +392,22 @@ class MainChatViewModel(
             userRepo.unblockUser(targetUid)
                 .onSuccess { _actionStatus.value = "User unblocked" }
                 .onFailure { _actionStatus.value = it.localizedMessage ?: "Unblock failed" }
+        }
+    }
+
+    fun addContact(contactUid: String, displayName: String, phoneNumber: String? = null) {
+        viewModelScope.launch {
+            userRepo.addContact(contactUid, displayName, phoneNumber)
+                .onSuccess { _actionStatus.value = "$displayName added to contacts" }
+                .onFailure { _actionStatus.value = it.localizedMessage ?: "Failed to add contact" }
+        }
+    }
+
+    fun removeContact(contactUid: String) {
+        viewModelScope.launch {
+            userRepo.removeContact(contactUid)
+                .onSuccess { _actionStatus.value = "Contact removed" }
+                .onFailure { _actionStatus.value = it.localizedMessage ?: "Failed to remove contact" }
         }
     }
 

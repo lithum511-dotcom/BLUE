@@ -7,6 +7,7 @@ import com.example.core.handleFirestoreError
 import com.example.data.model.CallRecord
 import com.example.data.model.Channel
 import com.example.data.model.ChannelPost
+import com.example.data.model.IceCandidateRecord
 import com.example.data.model.ModerationReport
 import com.example.data.model.StoryUpdate
 import com.example.data.model.SystemConfig
@@ -44,22 +45,31 @@ class SocialAndAdminRepository(
     // --- 24-Hour Stories ---
     fun observeActiveStories(uid: String): Flow<List<StoryUpdate>> = flow {
         val path = "stories"
+        val publicFlow = db.collection("stories")
+            .whereEqualTo("visibility", "PUBLIC")
+            .snapshots()
+        val myFlow = db.collection("stories")
+            .whereEqualTo("userId", uid)
+            .snapshots()
+        val contactsFlow = db.collection("stories")
+            .whereArrayContains("allowedUids", uid)
+            .snapshots()
+
         emitAll(
-            db.collection("stories")
-                .whereEqualTo("visibility", "PUBLIC")
-                .snapshots()
-                .map { snap ->
-                    val now = System.currentTimeMillis()
-                    snap.toObjects(StoryUpdate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.expiresAtMs > now }
-                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                    if (fe == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.LIST, path)
-                    throw error
-                }
+            kotlinx.coroutines.flow.combine(publicFlow, myFlow, contactsFlow) { pub, mine, contacts ->
+                val now = System.currentTimeMillis()
+                (pub.toObjects(StoryUpdate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) +
+                    mine.toObjects(StoryUpdate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) +
+                    contacts.toObjects(StoryUpdate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
+                    .distinctBy { it.id }
+                    .filter { it.expiresAtMs > now }
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }.catch { error ->
+                val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fe == null && error is CancellationException) throw error
+                if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.LIST, path)
+                throw error
+            }
         )
     }
 
@@ -68,22 +78,28 @@ class SocialAndAdminRepository(
         authorAvatar: String?,
         text: String,
         mediaData: String?,
-        gradientIndex: Long
+        mediaType: String,
+        gradientIndex: Long,
+        visibility: String = "PUBLIC",
+        allowedUids: List<String> = emptyList()
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docRef = db.collection("stories").document()
         return try {
             requireUserId()
+            val safeVis = if (visibility in listOf("PUBLIC", "CONTACTS", "PRIVATE")) visibility else "PUBLIC"
             val payload = mapOf(
                 "userId" to uid,
                 "authorName" to authorName.trim().ifBlank { "Blue User" }.take(60),
                 "authorAvatar" to authorAvatar?.take(195_000),
                 "text" to text.trim().take(400),
                 "mediaData" to mediaData?.take(340_000),
+                "mediaType" to if (mediaType in listOf("TEXT", "IMAGE", "VIDEO")) mediaType else "TEXT",
                 "gradientIndex" to gradientIndex.coerceIn(0L, 10L),
                 "viewedByUids" to listOf(uid),
+                "allowedUids" to (listOf(uid) + allowedUids).distinct().take(200),
                 "expiresAtMs" to (System.currentTimeMillis() + 86_400_000L),
-                "visibility" to "PUBLIC",
+                "visibility" to safeVis,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
@@ -259,30 +275,68 @@ class SocialAndAdminRepository(
         )
     }
 
+    fun observeCall(callId: String, uid: String): Flow<CallRecord?> = flow {
+        val path = "calls/$callId"
+        emitAll(
+            db.collection("calls").document(callId)
+                .snapshots()
+                .map { it.toObject(CallRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.GET, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeIceCandidates(callId: String, uid: String): Flow<List<IceCandidateRecord>> = flow {
+        val path = "calls/$callId/candidates"
+        emitAll(
+            db.collection("calls").document(callId).collection("candidates")
+                .whereArrayContains("participantUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(IceCandidateRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
     suspend fun startCallRecord(
         callerName: String,
         calleeName: String,
         participantUids: List<String>,
-        callType: String
+        callType: String,
+        initialStatus: String = "RINGING",
+        offerSdp: String? = null
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docRef = db.collection("calls").document()
         return try {
             requireUserId()
-            docRef.set(
-                mapOf(
-                    "callerUid" to uid,
-                    "callerName" to callerName.trim().ifBlank { "Blue User" }.take(60),
-                    "calleeName" to calleeName.trim().ifBlank { "Contact" }.take(60),
-                    "participantUids" to (listOf(uid) + participantUids).distinct().take(20),
-                    "callType" to if (callType in listOf("VOICE", "VIDEO", "GROUP_VIDEO")) callType else "VOICE",
-                    "status" to "ACTIVE",
-                    "durationSec" to 0L,
-                    "encrypted" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val allParticipants = (listOf(uid) + participantUids).distinct().take(20)
+            val otherUid = allParticipants.firstOrNull { it != uid }
+            val payload = mapOf(
+                "callerUid" to uid,
+                "callerName" to callerName.trim().ifBlank { "Blue User" }.take(60),
+                "calleeUid" to otherUid,
+                "calleeName" to calleeName.trim().ifBlank { "Contact" }.take(60),
+                "participantUids" to allParticipants,
+                "callType" to if (callType in listOf("VOICE", "VIDEO", "GROUP_VIDEO")) callType else "VOICE",
+                "status" to if (otherUid == null) "ACTIVE" else initialStatus,
+                "offerSdp" to offerSdp?.take(24_000),
+                "durationSec" to 0L,
+                "encrypted" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            docRef.set(payload).await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -292,13 +346,84 @@ class SocialAndAdminRepository(
         }
     }
 
-    suspend fun finishCallRecord(callId: String, durationSec: Long): Result<Unit> {
+    suspend fun updateOfferSdp(callId: String, offerSdp: String): Result<Unit> {
         val path = "calls/$callId"
         return try {
             requireUserId()
             db.document(path).update(
                 mapOf(
-                    "status" to "ENDED",
+                    "offerSdp" to offerSdp.take(24_000),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun answerCallRecord(callId: String, answerSdp: String? = null): Result<Unit> {
+        val path = "calls/$callId"
+        return try {
+            requireUserId()
+            val payload = mutableMapOf<String, Any>(
+                "status" to "ACTIVE",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!answerSdp.isNullOrBlank()) {
+                payload["answerSdp"] = answerSdp.take(24_000)
+            }
+            db.document(path).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addIceCandidate(
+        callId: String,
+        participantUids: List<String>,
+        sdpMid: String,
+        sdpMLineIndex: Int,
+        sdpCandidate: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val ref = db.collection("calls").document(callId).collection("candidates").document()
+        return try {
+            ref.set(
+                mapOf(
+                    "senderUid" to uid,
+                    "participantUids" to participantUids.distinct().take(20),
+                    "sdpMid" to sdpMid.take(64),
+                    "sdpMLineIndex" to sdpMLineIndex,
+                    "sdpCandidate" to sdpCandidate.take(3900),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun finishCallRecord(callId: String, durationSec: Long, terminalStatus: String = "ENDED"): Result<Unit> {
+        val path = "calls/$callId"
+        return try {
+            requireUserId()
+            val safeStatus = if (terminalStatus in listOf("ENDED", "MISSED", "REJECTED")) terminalStatus else "ENDED"
+            db.document(path).update(
+                mapOf(
+                    "status" to safeStatus,
                     "durationSec" to durationSec.coerceIn(0L, 86_400L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -308,6 +433,20 @@ class SocialAndAdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCallRecord(callId: String): Result<Unit> {
+        val path = "calls/$callId"
+        return try {
+            requireUserId()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

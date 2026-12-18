@@ -6,10 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.CallRecord
 import com.example.data.model.Channel
 import com.example.data.model.ChannelPost
+import com.example.data.model.IceCandidateRecord
 import com.example.data.model.ModerationReport
 import com.example.data.model.StoryUpdate
 import com.example.data.model.UiState
 import com.example.data.model.UserDirectoryEntry
+import kotlinx.coroutines.flow.Flow
 import com.example.data.repository.AiChatTurn
 import com.example.data.repository.BlueAiRepository
 import com.example.data.repository.SocialAndAdminRepository
@@ -141,11 +143,20 @@ class SocialCallsAiViewModel(
     }
 
     // Stories
-    fun createStory(authorName: String, authorAvatar: String?, text: String, mediaData: String?, gradientIndex: Long) {
+    fun createStory(
+        authorName: String,
+        authorAvatar: String?,
+        text: String,
+        mediaData: String?,
+        mediaType: String,
+        gradientIndex: Long,
+        visibility: String = "PUBLIC",
+        allowedUids: List<String> = emptyList()
+    ) {
         viewModelScope.launch {
-            socialRepo.createStory(authorName, authorAvatar, text, mediaData, gradientIndex)
-                .onSuccess { _statusMessage.value = "Story published (24h)" }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: "Story failed" }
+            socialRepo.createStory(authorName, authorAvatar, text, mediaData, mediaType, gradientIndex, visibility, allowedUids)
+                .onSuccess { _statusMessage.value = "Status published ($visibility, 24h)" }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Status publish failed" }
         }
     }
 
@@ -178,7 +189,12 @@ class SocialCallsAiViewModel(
         }
     }
 
-    // Calls
+    // Calls & WebRTC Signaling
+    fun observeCall(callId: String): Flow<CallRecord?> = socialRepo.observeCall(callId, currentUserId)
+
+    fun observeIceCandidates(callId: String): Flow<List<IceCandidateRecord>> =
+        socialRepo.observeIceCandidates(callId, currentUserId)
+
     fun startCall(
         callerName: String,
         calleeName: String,
@@ -193,9 +209,35 @@ class SocialCallsAiViewModel(
         }
     }
 
-    fun endCall(callId: String, durationSec: Long) {
+    fun updateOfferSdp(callId: String, offerSdp: String) {
         viewModelScope.launch {
-            socialRepo.finishCallRecord(callId, durationSec)
+            socialRepo.updateOfferSdp(callId, offerSdp)
+        }
+    }
+
+    fun acceptIncomingCall(callId: String, answerSdp: String? = null) {
+        viewModelScope.launch {
+            socialRepo.answerCallRecord(callId, answerSdp)
+        }
+    }
+
+    fun sendIceCandidate(callId: String, participantUids: List<String>, sdpMid: String, sdpMLineIndex: Int, sdpCandidate: String) {
+        viewModelScope.launch {
+            socialRepo.addIceCandidate(callId, participantUids, sdpMid, sdpMLineIndex, sdpCandidate)
+        }
+    }
+
+    fun endCall(callId: String, durationSec: Long, terminalStatus: String = "ENDED") {
+        viewModelScope.launch {
+            socialRepo.finishCallRecord(callId, durationSec, terminalStatus)
+        }
+    }
+
+    fun deleteCallRecord(callId: String) {
+        viewModelScope.launch {
+            socialRepo.deleteCallRecord(callId)
+                .onSuccess { _statusMessage.value = "Call record deleted" }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Failed to delete call record" }
         }
     }
 

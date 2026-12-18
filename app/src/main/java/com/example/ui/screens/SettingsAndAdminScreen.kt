@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Block
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.CryptoUtils
 import com.example.core.MediaUtils
+import com.example.core.SriLankaPhoneUtils
 import com.example.data.model.BlockedUser
 import com.example.data.model.Channel
 import com.example.data.model.ModerationReport
@@ -107,8 +110,12 @@ fun SettingsAndAdminScreen(
     onResolveReport: (String, String) -> Unit,
     onSetUserSuspended: (String, Boolean) -> Unit,
     onSaveSystemConfig: (banner: String, aiEnabled: Boolean, maxDisappearingHours: Long, registrationOpen: Boolean) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
+    if (onBack != null) {
+        BackHandler { onBack() }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf(0) }
@@ -154,13 +161,20 @@ fun SettingsAndAdminScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text("Account & Control", style = MaterialTheme.typography.headlineMedium)
-                Text("Profile, Encryption, Backup & Admin", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+                Column {
+                    Text("Account & Control", style = MaterialTheme.typography.headlineMedium)
+                    Text("Profile, Encryption, Backup & Admin", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                }
             }
             OutlinedButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) {
                 Icon(Icons.Filled.Logout, null, modifier = Modifier.size(18.dp))
@@ -220,7 +234,7 @@ fun SettingsAndAdminScreen(
                                 OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Bio") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone Number (Private PII)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Sri Lanka Phone (+94 7X XXX XXXX)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text("Online Presence", style = MaterialTheme.typography.bodyLarge)
@@ -238,9 +252,10 @@ fun SettingsAndAdminScreen(
                                 }
                                 Button(
                                     onClick = {
+                                        val cleanPhone = SriLankaPhoneUtils.normalizePhone(phone) ?: phone.trim().ifBlank { null }
                                         onUpdateProfile(displayName, username, bio, avatarBase64, online, lastSeenVis, searchable)
                                         onUpdatePrivacy(
-                                            phone.ifBlank { null },
+                                            cleanPhone,
                                             privateAccount?.twoFactorEnabled ?: false,
                                             privateAccount?.pinHash?.ifBlank { null },
                                             privateAccount?.disappearingDefaultHours ?: 0L,

@@ -21,6 +21,8 @@ data class UserDirectoryEntry(
     val displayName: String = "",
     val bio: String = "",
     val avatarData: String = "",
+    val phoneHash: String = "",
+    val lastSeenMs: Long? = null,
     val online: Boolean = true,
     val lastSeenVisibility: String = "EVERYONE",
     val searchable: Boolean = true,
@@ -41,6 +43,19 @@ data class UserPrivateAccount(
     val disappearingDefaultHours: Long = 0L,
     val readReceiptsEnabled: Boolean = true,
     val lastSeenEnabled: Boolean = true,
+    val fcmToken: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserContact(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val contactUid: String = "",
+    val displayName: String = "",
+    val phoneNumber: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -125,8 +140,10 @@ data class StoryUpdate(
     val authorAvatar: String = "",
     val text: String = "",
     val mediaData: String = "",
+    val mediaType: String = "TEXT",
     val gradientIndex: Long = 0L,
     val viewedByUids: List<String> = emptyList(),
+    val allowedUids: List<String> = emptyList(),
     val expiresAtMs: Long = 0L,
     val visibility: String = "PUBLIC",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -170,12 +187,28 @@ data class CallRecord(
     @DocumentId val id: String = "",
     val callerUid: String = "",
     val callerName: String = "",
+    val calleeUid: String = "",
     val calleeName: String = "",
     val participantUids: List<String> = emptyList(),
     val callType: String = "VOICE",
     val status: String = "ACTIVE",
+    val offerSdp: String = "",
+    val answerSdp: String = "",
     val durationSec: Long = 0L,
     val encrypted: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class IceCandidateRecord(
+    @DocumentId val id: String = "",
+    val senderUid: String = "",
+    val participantUids: List<String> = emptyList(),
+    val sdpMid: String = "",
+    val sdpMLineIndex: Int = 0,
+    val sdpCandidate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -79,6 +79,26 @@ object CryptoUtils {
     }
 }
 
+object SriLankaPhoneUtils {
+    fun normalizePhone(raw: String): String? {
+        val cleaned = raw.trim().replace(Regex("[\\s\\-()]"), "")
+        if (cleaned.isEmpty()) return null
+        return when {
+            cleaned.startsWith("+94") && cleaned.length == 12 && cleaned.drop(1).all { it.isDigit() } -> cleaned
+            cleaned.startsWith("94") && cleaned.length == 11 && cleaned.all { it.isDigit() } -> "+$cleaned"
+            cleaned.startsWith("0") && cleaned.length == 10 && cleaned.all { it.isDigit() } -> "+94${cleaned.drop(1)}"
+            cleaned.length == 9 && cleaned.all { it.isDigit() } -> "+94$cleaned"
+            cleaned.startsWith("+") && cleaned.length in 8..16 && cleaned.drop(1).all { it.isDigit() } -> cleaned
+            else -> null
+        }
+    }
+
+    fun hashPhone(normalizedPhone: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(normalizedPhone.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+}
+
 object MediaUtils {
     fun compressImageUriToBase64(context: Context, uri: Uri, maxDim: Int = 520, maxBytes: Int = 180_000): String? {
         return try {
@@ -128,6 +148,43 @@ object MediaUtils {
             } ?: uri.lastPathSegment ?: "document"
         } catch (_: Exception) {
             uri.lastPathSegment ?: "document"
+        }
+    }
+
+    sealed interface VideoEncodeResult {
+        data class Ready(val base64: String, val name: String) : VideoEncodeResult
+        data class TooLargeForFirestore(val sizeKb: Long) : VideoEncodeResult
+        data object Failed : VideoEncodeResult
+    }
+
+    fun encodeVideoUriToBase64(context: Context, uri: Uri, maxRawBytes: Int = 240_000): VideoEncodeResult {
+        return try {
+            val name = getFileDisplayName(context, uri)
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return VideoEncodeResult.Failed
+            if (bytes.size > maxRawBytes) {
+                VideoEncodeResult.TooLargeForFirestore((bytes.size / 1024L).coerceAtLeast(1L))
+            } else {
+                VideoEncodeResult.Ready(Base64.encodeToString(bytes, Base64.NO_WRAP), name)
+            }
+        } catch (e: Exception) {
+            Log.e("MediaUtils", "Failed to read video", e)
+            VideoEncodeResult.Failed
+        }
+    }
+
+    fun writeBase64VideoToTempFile(context: Context, base64: String): File? {
+        if (base64.isBlank()) return null
+        return try {
+            val bytes = Base64.decode(base64, Base64.NO_WRAP)
+            val file = File(context.cacheDir, "vid_${base64.hashCode()}.mp4")
+            if (!file.exists()) {
+                file.writeBytes(bytes)
+            }
+            file
+        } catch (e: Exception) {
+            Log.e("MediaUtils", "Failed to decode video", e)
+            null
         }
     }
 }

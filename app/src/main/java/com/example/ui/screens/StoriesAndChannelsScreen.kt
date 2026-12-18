@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.core.MediaUtils
 import com.example.data.model.Channel
 import com.example.data.model.ChannelPost
@@ -94,7 +98,7 @@ fun StoriesAndChannelsScreen(
     channelsState: UiState<List<Channel>>,
     selectedChannelId: String?,
     channelPostsState: UiState<List<ChannelPost>>,
-    onCreateStory: (text: String, mediaData: String?, gradientIndex: Long) -> Unit,
+    onCreateStory: (text: String, mediaData: String?, mediaType: String, gradientIndex: Long, visibility: String) -> Unit,
     onMarkStoryViewed: (StoryUpdate) -> Unit,
     onSelectChannel: (String?) -> Unit,
     onCreateChannel: (name: String, description: String, category: String) -> Unit,
@@ -183,7 +187,9 @@ fun StoriesAndChannelsScreen(
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(story.authorName, style = MaterialTheme.typography.titleMedium)
                                                 Text(
-                                                    text = story.text.ifBlank { "Photo Story" },
+                                                    text = "${story.visibility} • " + story.text.ifBlank {
+                                                        if (story.mediaType == "VIDEO") "Video Story" else "Photo Story"
+                                                    },
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 2
@@ -286,12 +292,18 @@ fun StoriesAndChannelsScreen(
 
     // Story Viewer Overlay Dialog
     activeStoryViewer?.let { story ->
+        val context = LocalContext.current
         val grad = StoryGradients[(story.gradientIndex.toInt()).coerceIn(0, StoryGradients.lastIndex)]
-        val bmp = remember(story.mediaData) { MediaUtils.decodeBase64ToBitmap(story.mediaData) }
+        val bmp = remember(story.mediaData, story.mediaType) {
+            if (story.mediaType != "VIDEO") MediaUtils.decodeBase64ToBitmap(story.mediaData) else null
+        }
+        val videoFile = remember(story.mediaData, story.mediaType) {
+            if (story.mediaType == "VIDEO") MediaUtils.writeBase64VideoToTempFile(context, story.mediaData) else null
+        }
         AlertDialog(
             onDismissRequest = { activeStoryViewer = null },
             confirmButton = { TextButton(onClick = { activeStoryViewer = null }) { Text("Close") } },
-            title = { Text("${story.authorName}'s Story") },
+            title = { Text("${story.authorName}'s Story (${story.visibility})") },
             text = {
                 Box(
                     modifier = Modifier
@@ -301,7 +313,20 @@ fun StoriesAndChannelsScreen(
                         .background(Brush.verticalGradient(grad)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (bmp != null) {
+                    if (videoFile != null) {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    setVideoPath(videoFile.absolutePath)
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = true
+                                        start()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (bmp != null) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "Story photo",
@@ -313,14 +338,16 @@ fun StoriesAndChannelsScreen(
                         Surface(
                             color = Color.Black.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.padding(16.dp)
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(16.dp)
                         ) {
                             Text(
                                 text = story.text,
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 color = Color.White,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(14.dp)
+                                modifier = Modifier.padding(12.dp)
                             )
                         }
                     }
@@ -334,9 +361,35 @@ fun StoriesAndChannelsScreen(
         val context = LocalContext.current
         var storyText by remember { mutableStateOf("") }
         var gradientIdx by remember { mutableLongStateOf(0L) }
+        var privacy by remember { mutableStateOf("PUBLIC") }
         var pickedMediaBase64 by remember { mutableStateOf<String?>(null) }
-        val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) pickedMediaBase64 = MediaUtils.compressImageUriToBase64(context, uri)
+        var pickedMediaType by remember { mutableStateOf("TEXT") }
+
+        val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                pickedMediaBase64 = MediaUtils.compressImageUriToBase64(context, uri)
+                if (pickedMediaBase64 != null) pickedMediaType = "IMAGE"
+            }
+        }
+        val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                when (val res = MediaUtils.encodeVideoUriToBase64(context, uri)) {
+                    is MediaUtils.VideoEncodeResult.Ready -> {
+                        pickedMediaBase64 = res.base64
+                        pickedMediaType = "VIDEO"
+                    }
+                    is MediaUtils.VideoEncodeResult.TooLargeForFirestore -> {
+                        Toast.makeText(
+                            context,
+                            "Clip is ${res.sizeKb}KB. Configure Firebase Storage in Firebase Console for >240KB videos.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    MediaUtils.VideoEncodeResult.Failed -> {
+                        Toast.makeText(context, "Could not read selected video", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
 
         AlertDialog(
@@ -351,6 +404,16 @@ fun StoriesAndChannelsScreen(
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text("Privacy", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("PUBLIC" to "Everyone", "CONTACTS" to "Contacts", "PRIVATE" to "Only Me").forEach { (key, label) ->
+                            FilterChip(
+                                selected = privacy == key,
+                                onClick = { privacy = key },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         StoryGradients.indices.forEach { idx ->
                             FilterChip(
@@ -360,10 +423,17 @@ fun StoriesAndChannelsScreen(
                             )
                         }
                     }
-                    OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                        Icon(Icons.Filled.Image, null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (pickedMediaBase64 != null) "Photo Attached ✓" else "Attach Photo")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                            Icon(Icons.Filled.Image, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (pickedMediaType == "IMAGE" && pickedMediaBase64 != null) "Photo ✓" else "Photo")
+                        }
+                        OutlinedButton(onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }) {
+                            Icon(Icons.Filled.Videocam, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (pickedMediaType == "VIDEO" && pickedMediaBase64 != null) "Video ✓" else "Video Clip")
+                        }
                     }
                 }
             },
@@ -371,7 +441,8 @@ fun StoriesAndChannelsScreen(
                 TextButton(
                     onClick = {
                         if (storyText.isNotBlank() || pickedMediaBase64 != null) {
-                            onCreateStory(storyText.ifBlank { "Photo update" }, pickedMediaBase64, gradientIdx)
+                            val defaultText = if (pickedMediaType == "VIDEO") "Video status" else "Photo update"
+                            onCreateStory(storyText.ifBlank { defaultText }, pickedMediaBase64, pickedMediaType, gradientIdx, privacy)
                             showCreateStory = false
                         }
                     }

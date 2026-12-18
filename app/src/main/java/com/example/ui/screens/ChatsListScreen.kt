@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -80,7 +81,8 @@ fun ChatsListScreen(
     onOpenConversation: (Conversation) -> Unit,
     onCreateConversation: (title: String, type: String, members: List<String>, encrypted: Boolean, disappearingHours: Long) -> Unit,
     onOpenStoriesTab: () -> Unit,
-    onOpenQrDialog: () -> Unit
+    onOpenQrDialog: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("ALL") }
@@ -100,7 +102,7 @@ fun ChatsListScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "BLUE CHAT",
                         style = MaterialTheme.typography.headlineMedium,
@@ -112,15 +114,27 @@ fun ChatsListScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                IconButton(
-                    onClick = onOpenQrDialog,
-                    modifier = Modifier.testTag("open_qr_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.QrCode2,
-                        contentDescription = "Share QR contact card",
-                        tint = CyanGlow
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenQrDialog,
+                        modifier = Modifier.testTag("open_qr_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.QrCode2,
+                            contentDescription = "Share QR contact card",
+                            tint = CyanGlow
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "Account, Privacy & Admin Settings",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
                 }
             }
 

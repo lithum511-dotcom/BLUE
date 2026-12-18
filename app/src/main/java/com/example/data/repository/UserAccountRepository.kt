@@ -5,8 +5,10 @@ import android.os.Build
 import android.provider.Settings
 import com.example.R
 import com.example.core.OperationType
+import com.example.core.SriLankaPhoneUtils
 import com.example.core.handleFirestoreError
 import com.example.data.model.BlockedUser
+import com.example.data.model.UserContact
 import com.example.data.model.UserDirectoryEntry
 import com.example.data.model.UserPrivateAccount
 import com.example.data.model.UserSession
@@ -59,6 +61,7 @@ class UserAccountRepository(
                     "displayName" to rawName,
                     "bio" to "Connecting on Blue Chat",
                     "online" to true,
+                    "lastSeenMs" to System.currentTimeMillis(),
                     "lastSeenVisibility" to "EVERYONE",
                     "searchable" to true,
                     "suspended" to false,
@@ -70,6 +73,7 @@ class UserAccountRepository(
                 dirRef.update(
                     mapOf(
                         "online" to true,
+                        "lastSeenMs" to System.currentTimeMillis(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -213,6 +217,62 @@ class UserAccountRepository(
         )
     }
 
+    fun observeContacts(uid: String): Flow<List<UserContact>> = flow {
+        val path = "users/$uid/contacts"
+        emitAll(
+            db.collection("users").document(uid).collection("contacts")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(UserContact::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.displayName.lowercase() }
+                }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun addContact(contactUid: String, displayName: String, phoneNumber: String?): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid/contacts/$contactUid"
+        return try {
+            requireUserId()
+            val payload = mapOf(
+                "userId" to uid,
+                "contactUid" to contactUid,
+                "displayName" to displayName.trim().ifBlank { "Blue Contact" }.take(80),
+                "phoneNumber" to phoneNumber?.trim()?.take(30),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            db.collection("users").document(uid).collection("contacts").document(contactUid).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeContact(contactUid: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid/contacts/$contactUid"
+        return try {
+            requireUserId()
+            db.collection("users").document(uid).collection("contacts").document(contactUid).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateProfile(
         displayName: String,
         username: String,
@@ -235,6 +295,7 @@ class UserAccountRepository(
                 "username" to cleanUser,
                 "bio" to bio.trim().take(240),
                 "online" to online,
+                "lastSeenMs" to System.currentTimeMillis(),
                 "lastSeenVisibility" to lastSeenVisibility,
                 "searchable" to searchable,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -256,13 +317,39 @@ class UserAccountRepository(
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         return try {
             db.collection("user_directory").document(uid)
-                .update(mapOf("online" to online, "updatedAt" to FieldValue.serverTimestamp()))
+                .update(
+                    mapOf(
+                        "online" to online,
+                        "lastSeenMs" to System.currentTimeMillis(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "user_directory/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveFcmToken(token: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val path = "users/$uid/private/account"
+        return try {
+            db.collection("users").document(uid).collection("private").document("account")
+                .update(
+                    mapOf(
+                        "fcmToken" to token.take(390),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -286,7 +373,18 @@ class UserAccountRepository(
                 "lastSeenEnabled" to lastSeenEnabled,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (!phone.isNullOrBlank()) payload["phone"] = phone.trim().take(30)
+            val normalized = phone?.let { SriLankaPhoneUtils.normalizePhone(it) }
+            if (!normalized.isNullOrBlank()) {
+                payload["phone"] = normalized.take(30)
+                db.collection("user_directory").document(uid).update(
+                    mapOf(
+                        "phoneHash" to SriLankaPhoneUtils.hashPhone(normalized),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else if (!phone.isNullOrBlank()) {
+                payload["phone"] = phone.trim().take(30)
+            }
             if (!pinHash.isNullOrBlank()) payload["pinHash"] = pinHash.take(128)
             db.collection("users").document(uid).collection("private").document("account")
                 .update(payload)

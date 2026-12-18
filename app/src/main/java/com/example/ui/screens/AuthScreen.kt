@@ -247,7 +247,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Google Sign-In is active. Optional Email/Phone OTP providers can be added in Firebase Console.",
+                                text = "Google Sign-In secures your session. Link your +94 Sri Lanka number in Contacts; Phone SMS OTP & FCM background triggers can be enabled in Firebase Console.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

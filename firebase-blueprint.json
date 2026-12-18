@@ -10,6 +10,8 @@
         "displayName": { "type": "string" },
         "bio": { "type": "string" },
         "avatarData": { "type": "string" },
+        "phoneHash": { "type": "string" },
+        "lastSeenMs": { "type": "integer" },
         "online": { "type": "boolean" },
         "lastSeenVisibility": { "type": "string", "enum": ["EVERYONE", "CONTACTS", "NOBODY"] },
         "searchable": { "type": "boolean" },
@@ -32,10 +34,25 @@
         "disappearingDefaultHours": { "type": "integer" },
         "readReceiptsEnabled": { "type": "boolean" },
         "lastSeenEnabled": { "type": "boolean" },
+        "fcmToken": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "twoFactorEnabled", "disappearingDefaultHours", "readReceiptsEnabled", "lastSeenEnabled", "createdAt", "updatedAt"]
+    },
+    "UserContact": {
+      "title": "UserContact",
+      "description": "Saved contact entry owned by a user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "contactUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "contactUid", "displayName", "createdAt", "updatedAt"]
     },
     "UserSession": {
       "title": "UserSession",
@@ -97,7 +114,7 @@
         "senderName": { "type": "string" },
         "memberUids": { "type": "array" },
         "text": { "type": "string" },
-        "messageType": { "type": "string", "enum": ["TEXT", "VOICE", "IMAGE", "DOCUMENT", "STICKER", "LOCATION"] },
+        "messageType": { "type": "string", "enum": ["TEXT", "VOICE", "IMAGE", "VIDEO", "DOCUMENT", "STICKER", "LOCATION"] },
         "mediaData": { "type": "string" },
         "mediaName": { "type": "string" },
         "latitude": { "type": "number" },
@@ -126,10 +143,12 @@
         "authorAvatar": { "type": "string" },
         "text": { "type": "string" },
         "mediaData": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO"] },
         "gradientIndex": { "type": "integer" },
         "viewedByUids": { "type": "array" },
+        "allowedUids": { "type": "array" },
         "expiresAtMs": { "type": "integer" },
-        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "CONTACTS", "PRIVATE"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -177,16 +196,34 @@
       "properties": {
         "callerUid": { "type": "string" },
         "callerName": { "type": "string" },
+        "calleeUid": { "type": "string" },
         "calleeName": { "type": "string" },
         "participantUids": { "type": "array" },
         "callType": { "type": "string", "enum": ["VOICE", "VIDEO", "GROUP_VIDEO"] },
-        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "MISSED"] },
+        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "MISSED", "REJECTED"] },
+        "offerSdp": { "type": "string" },
+        "answerSdp": { "type": "string" },
         "durationSec": { "type": "integer" },
         "encrypted": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["callerUid", "callerName", "calleeName", "participantUids", "callType", "status", "durationSec", "encrypted", "createdAt", "updatedAt"]
+    },
+    "IceCandidateRecord": {
+      "title": "IceCandidateRecord",
+      "description": "WebRTC ICE candidate for call signaling",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "sdpCandidate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "participantUids", "sdpMid", "sdpMLineIndex", "sdpCandidate", "createdAt", "updatedAt"]
     },
     "ModerationReport": {
       "title": "ModerationReport",
@@ -246,6 +283,10 @@
       "schema": { "$ref": "#/entities/UserSession" },
       "description": "Multi-device sessions"
     },
+    "/users/{userId}/contacts/{contactUid}": {
+      "schema": { "$ref": "#/entities/UserContact" },
+      "description": "Saved user contacts"
+    },
     "/users/{userId}/blocked/{blockedUid}": {
       "schema": { "$ref": "#/entities/BlockedUser" },
       "description": "User block list"
@@ -273,6 +314,10 @@
     "/calls/{callId}": {
       "schema": { "$ref": "#/entities/CallRecord" },
       "description": "Voice and video call signaling and history"
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateRecord" },
+      "description": "WebRTC ICE candidates for a call"
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/ModerationReport" },

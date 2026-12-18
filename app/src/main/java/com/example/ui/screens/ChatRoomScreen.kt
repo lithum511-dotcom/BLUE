@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -97,6 +98,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.core.CryptoUtils
 import com.example.core.MediaUtils
@@ -104,6 +106,7 @@ import com.example.core.VoiceNoteManager
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
 import com.example.data.model.UiState
+import com.example.data.model.UserDirectoryEntry
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.AzurePulse
 import com.example.ui.theme.CoralRed
@@ -125,6 +128,7 @@ fun ChatRoomScreen(
     allConversations: List<Conversation>,
     messagesState: UiState<List<ChatMessage>>,
     currentUserId: String,
+    peerUser: UserDirectoryEntry? = null,
     translations: Map<String, String>,
     translatingMessageId: String?,
     writingAssistText: String?,
@@ -222,6 +226,30 @@ fun ChatRoomScreen(
         }
     }
 
+    // Video Picker (Zero permission per Google Play Policy)
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            when (val res = MediaUtils.encodeVideoUriToBase64(context, uri)) {
+                is MediaUtils.VideoEncodeResult.Ready -> {
+                    onSendMessage("Shared video: ${res.name}", "VIDEO", res.base64, res.name, null, null, replyTarget?.id, replyTarget?.text, null)
+                    replyTarget = null
+                }
+                is MediaUtils.VideoEncodeResult.TooLargeForFirestore -> {
+                    Toast.makeText(
+                        context,
+                        "Video is ${res.sizeKb}KB. Configure Firebase Storage in Firebase Console for clips over 240KB.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                MediaUtils.VideoEncodeResult.Failed -> {
+                    Toast.makeText(context, "Could not read selected video", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     // Document Picker (SAF OpenDocument)
     val documentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -309,10 +337,19 @@ fun ChatRoomScreen(
                             }
                         }
                         val typingOthers = conversation.typingUids.filter { it != currentUserId }
+                        val subtitleText = when {
+                            typingOthers.isNotEmpty() -> "typing..."
+                            peerUser?.online == true -> "Online • E2EE"
+                            peerUser != null && peerUser.lastSeenVisibility != "NOBODY" && peerUser.lastSeenMs != null -> {
+                                val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(peerUser.lastSeenMs))
+                                "Last seen $fmt"
+                            }
+                            else -> "${conversation.memberUids.size} participant(s) • Tap for E2EE key"
+                        }
                         Text(
-                            text = if (typingOthers.isNotEmpty()) "typing..." else "${conversation.memberUids.size} participant(s) • Tap for E2EE key",
+                            text = subtitleText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (typingOthers.isNotEmpty()) CyanGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (typingOthers.isNotEmpty() || peerUser?.online == true) CyanGlow else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
@@ -511,6 +548,14 @@ fun ChatRoomScreen(
                             Icon(Icons.Filled.Image, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Photo")
+                        }
+                        OutlinedButton(onClick = {
+                            showAttachmentBar = false
+                            videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        }) {
+                            Icon(Icons.Filled.Videocam, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Video")
                         }
                         OutlinedButton(onClick = {
                             showAttachmentBar = false
@@ -1047,6 +1092,42 @@ private fun MessageBubbleItem(
                         }
                     }
 
+                    "VIDEO" -> {
+                        val ctx = LocalContext.current
+                        var playInline by remember(message.id) { mutableStateOf(false) }
+                        val videoFile = remember(message.mediaData, playInline) {
+                            if (playInline) MediaUtils.writeBase64VideoToTempFile(ctx, message.mediaData) else null
+                        }
+                        if (videoFile != null) {
+                            AndroidView(
+                                factory = { vCtx ->
+                                    VideoView(vCtx).apply {
+                                        setVideoPath(videoFile.absolutePath)
+                                        setOnPreparedListener { it.isLooping = false; start() }
+                                        setOnCompletionListener { playInline = false }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(190.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.clickable { playInline = true }
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "Play video", tint = textColor)
+                                Text(
+                                    text = message.mediaName.ifBlank { "Video Clip" } + " • Tap to play",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = textColor
+                                )
+                            }
+                        }
+                    }
+
                     "VOICE" -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1128,11 +1209,12 @@ private fun MessageBubbleItem(
                     }
                     Text(timeText, style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.75f))
                     if (isMine) {
+                        val isReadByPeer = message.readByUids.size > 1
                         Icon(
                             imageVector = Icons.Filled.DoneAll,
-                            contentDescription = "Read receipt",
-                            tint = if (message.readByUids.size > 1) NeonMint else textColor.copy(alpha = 0.7f),
-                            modifier = Modifier.size(14.dp)
+                            contentDescription = if (isReadByPeer) "Read by recipient" else "Delivered",
+                            tint = if (isReadByPeer) Color(0xFF00D1FF) else textColor.copy(alpha = 0.65f),
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }

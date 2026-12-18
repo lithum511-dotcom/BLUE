@@ -279,19 +279,39 @@ test("Stories, Channels, Calls, Reports, and Verified Admin controls", async () 
   );
   await assertSucceeds(bobDb.collection("channels").where("searchable", "==", true).get());
 
-  // Calls (terminal state locking)
+  // Calls (WebRTC signaling, ICE candidates, terminal state locking, and deletion)
   await assertSucceeds(
     aliceDb.collection("calls").doc("call_1").set({
       callerUid: ALICE_UID,
       callerName: "Alice",
+      calleeUid: BOB_UID,
       calleeName: "Bob",
       participantUids: [ALICE_UID, BOB_UID],
       callType: "VIDEO",
-      status: "ACTIVE",
+      status: "RINGING",
+      offerSdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
       durationSec: 0,
       encrypted: true,
       createdAt: now,
       updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").collection("candidates").doc("cand_1").set({
+      senderUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      sdpCandidate: "candidate:1 1 udp 2122260223 192.168.1.2 50000 typ host",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "ACTIVE",
+      answerSdp: "v=0\r\no=- 456 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: new Date(Date.now() - 1500),
     })
   );
   await assertSucceeds(
@@ -309,6 +329,21 @@ test("Stories, Channels, Calls, Reports, and Verified Admin controls", async () 
       updatedAt: new Date(Date.now() - 500),
     })
   );
+  // Participant can delete call log record
+  await assertSucceeds(bobDb.collection("calls").doc("call_1").delete());
+
+  // Contacts isolation
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID).set({
+      userId: ALICE_UID,
+      contactUid: BOB_UID,
+      displayName: "Bob SL",
+      phoneNumber: "+94771234567",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID).get());
 
   // Reports & Admin Email Spoofing Defense
   await assertSucceeds(
