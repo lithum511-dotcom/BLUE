@@ -16,6 +16,7 @@ class PreferencesManager(private val context: Context) {
         val HAS_THEME_OVERRIDE = booleanPreferencesKey("has_theme_override")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 
     val darkThemePreference: Flow<Boolean?> = context.blueChatDataStore.data.map { prefs ->
@@ -28,6 +29,10 @@ class PreferencesManager(private val context: Context) {
 
     val appLockPinHash: Flow<String?> = context.blueChatDataStore.data.map { prefs ->
         if (prefs[Keys.APP_LOCK_ENABLED] == true) prefs[Keys.APP_LOCK_PIN_HASH] else null
+    }
+
+    val appLanguage: Flow<String> = context.blueChatDataStore.data.map { prefs ->
+        prefs[Keys.APP_LANGUAGE] ?: "en"
     }
 
     suspend fun setThemeMode(dark: Boolean?) {
@@ -50,6 +55,13 @@ class PreferencesManager(private val context: Context) {
                 prefs[Keys.APP_LOCK_ENABLED] = true
                 prefs[Keys.APP_LOCK_PIN_HASH] = pinHash
             }
+        }
+    }
+
+    suspend fun setAppLanguage(lang: String) {
+        val normalized = if (lang == "si") "si" else "en"
+        context.blueChatDataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = normalized
         }
     }
 }

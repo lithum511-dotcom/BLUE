@@ -40,22 +40,33 @@ class UserAccountRepository(
     )
 
     private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException("Google Sign-In required.")
+        auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
     suspend fun ensureUserBootstrapped(context: Context, user: FirebaseUser): Result<Unit> {
         val uid = user.uid
         return try {
             val dirRef = db.collection("user_directory").document(uid)
             val dirSnap = dirRef.get().await()
+            val normalizedAuthPhone = user.phoneNumber?.let { SriLankaPhoneUtils.normalizePhone(it) ?: it.trim() }
             if (!dirSnap.exists()) {
-                val rawName = user.displayName?.trim().orEmpty().ifBlank { "Blue User" }.take(60)
-                val baseHandle = (user.email?.substringBefore("@") ?: rawName)
+                val phoneSuffix = normalizedAuthPhone?.filter { it.isDigit() }?.takeLast(4)
+                val rawName = user.displayName?.trim().orEmpty()
+                    .ifBlank {
+                        user.email?.substringBefore("@")?.trim().orEmpty()
+                    }
+                    .ifBlank {
+                        if (!phoneSuffix.isNullOrBlank()) "Blue $phoneSuffix" else "Blue ${uid.take(4)}"
+                    }
+                    .take(60)
+                val baseHandle = (user.email?.substringBefore("@")
+                    ?: normalizedAuthPhone?.filter { it.isDigit() }?.let { "bc_$it" }
+                    ?: rawName)
                     .lowercase()
                     .replace(Regex("[^a-z0-9_]+"), "_")
                     .trim('_')
                     .ifBlank { "user_${uid.take(6)}" }
                     .take(32)
-                val dirPayload = mapOf(
+                val dirPayload = mutableMapOf<String, Any>(
                     "userId" to uid,
                     "username" to if (baseHandle.length < 2) "${baseHandle}_bc" else baseHandle,
                     "displayName" to rawName,
@@ -68,15 +79,20 @@ class UserAccountRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (!normalizedAuthPhone.isNullOrBlank()) {
+                    dirPayload["phoneHash"] = SriLankaPhoneUtils.hashPhone(normalizedAuthPhone)
+                }
                 dirRef.set(dirPayload).await()
             } else {
-                dirRef.update(
-                    mapOf(
-                        "online" to true,
-                        "lastSeenMs" to System.currentTimeMillis(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "online" to true,
+                    "lastSeenMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!normalizedAuthPhone.isNullOrBlank()) {
+                    updates["phoneHash"] = SriLankaPhoneUtils.hashPhone(normalizedAuthPhone)
+                }
+                dirRef.update(updates).await()
             }
 
             val privRef = db.collection("users").document(uid).collection("private").document("account")
@@ -84,7 +100,7 @@ class UserAccountRepository(
                 val privPayload = mapOf(
                     "userId" to uid,
                     "email" to user.email,
-                    "phone" to user.phoneNumber,
+                    "phone" to normalizedAuthPhone,
                     "twoFactorEnabled" to false,
                     "disappearingDefaultHours" to 0L,
                     "readReceiptsEnabled" to true,
@@ -93,6 +109,8 @@ class UserAccountRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 privRef.set(privPayload).await()
+            } else {
+                syncAuthCredentialsToProfile(user)
             }
 
             val deviceId = try {
@@ -130,6 +148,39 @@ class UserAccountRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "user_directory/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncAuthCredentialsToProfile(user: FirebaseUser): Result<Unit> {
+        val uid = user.uid
+        return try {
+            val privUpdates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!user.email.isNullOrBlank()) {
+                privUpdates["email"] = user.email!!
+            }
+            val normalizedPhone = user.phoneNumber?.let { SriLankaPhoneUtils.normalizePhone(it) ?: it.trim() }
+            if (!normalizedPhone.isNullOrBlank()) {
+                privUpdates["phone"] = normalizedPhone
+                db.collection("user_directory").document(uid).update(
+                    mapOf(
+                        "phoneHash" to SriLankaPhoneUtils.hashPhone(normalizedPhone),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            if (privUpdates.size > 1) {
+                db.collection("users").document(uid).collection("private").document("account")
+                    .update(privUpdates)
+                    .await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid/private/account")
             Result.failure(e)
         }
     }

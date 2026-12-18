@@ -141,6 +141,13 @@ class MainChatViewModel(
         }
     }
 
+    fun syncLinkedCredentials() {
+        val user = Firebase.auth.currentUser ?: return
+        viewModelScope.launch {
+            userRepo.syncAuthCredentialsToProfile(user)
+        }
+    }
+
     fun selectConversation(conversationId: String?) {
         _selectedConversationId.value = conversationId
         _summaryState.value = null

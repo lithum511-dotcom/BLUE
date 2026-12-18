@@ -34,8 +34,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
@@ -82,10 +84,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.BlueChatNotificationHelper
+import com.example.core.BlueChatStrings
 import com.example.core.CryptoUtils
 import com.example.core.authStateFlow
 import com.example.core.configureAppCheck
+import com.example.core.reloadCurrentUser
+import com.example.core.sendEmailVerificationLink
 import com.example.core.signOutUser
+import com.google.firebase.auth.EmailAuthProvider
 import com.example.data.model.UiState
 import com.example.data.preferences.PreferencesManager
 import com.example.data.repository.BlueAiRepository
@@ -144,13 +150,15 @@ class MainActivity : ComponentActivity() {
             val prefs = remember(context) { PreferencesManager(context.applicationContext) }
             val darkThemeOverride by prefs.darkThemePreference.collectAsStateWithLifecycle(initialValue = null)
             val appLockPinHash by prefs.appLockPinHash.collectAsStateWithLifecycle(initialValue = null)
+            val appLanguage by prefs.appLanguage.collectAsStateWithLifecycle(initialValue = "en")
             val useDark = darkThemeOverride ?: isSystemInDarkTheme()
 
             BlueChatTheme(darkTheme = useDark) {
                 BlueChatRoot(
                     prefs = prefs,
                     darkThemeOverride = darkThemeOverride,
-                    appLockPinHash = appLockPinHash
+                    appLockPinHash = appLockPinHash,
+                    appLanguage = appLanguage
                 )
             }
         }
@@ -161,15 +169,21 @@ class MainActivity : ComponentActivity() {
 private fun BlueChatRoot(
     prefs: PreferencesManager,
     darkThemeOverride: Boolean?,
-    appLockPinHash: String?
+    appLockPinHash: String?,
+    appLanguage: String
 ) {
     val auth = remember { Firebase.auth }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     var unlocked by remember(appLockPinHash) { mutableStateOf(appLockPinHash.isNullOrBlank()) }
+    val scope = rememberCoroutineScope()
 
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = {})
+        AuthScreen(
+            language = appLanguage,
+            onChangeLanguage = { lang -> scope.launch { prefs.setAppLanguage(lang) } },
+            onAuthSuccess = {}
+        )
     } else if (!unlocked && !appLockPinHash.isNullOrBlank()) {
         PinLockGate(
             expectedHash = appLockPinHash,
@@ -182,6 +196,7 @@ private fun BlueChatRoot(
                 currentUserId = uid,
                 prefs = prefs,
                 darkThemeOverride = darkThemeOverride,
+                appLanguage = appLanguage,
                 appLockEnabled = !appLockPinHash.isNullOrBlank()
             )
         }
@@ -248,6 +263,7 @@ private fun BlueChatAuthenticatedShell(
     currentUserId: String,
     prefs: PreferencesManager,
     darkThemeOverride: Boolean?,
+    appLanguage: String,
     appLockEnabled: Boolean
 ) {
     val context = LocalContext.current
@@ -543,6 +559,7 @@ private fun BlueChatAuthenticatedShell(
                     sessions = sessions,
                     blockedUsers = blockedUsers,
                     darkThemeOverride = darkThemeOverride,
+                    appLanguage = appLanguage,
                     appLockEnabled = appLockEnabled,
                     isAdmin = isAdmin,
                     adminUsersState = adminUsersState,
@@ -551,6 +568,8 @@ private fun BlueChatAuthenticatedShell(
                     storiesState = storiesState,
                     systemConfig = systemConfig,
                     onSetThemeMode = { dark -> scope.launch { prefs.setThemeMode(dark) } },
+                    onSetAppLanguage = { lang -> scope.launch { prefs.setAppLanguage(lang) } },
+                    onCredentialsChanged = { mainVm.syncLinkedCredentials() },
                     onSetAppLockPin = { hash -> scope.launch { prefs.setAppLockPin(hash) } },
                     onUpdateProfile = { name, user, bio, avatar, online, lastSeen, searchable ->
                         mainVm.updateProfile(name, user, bio, avatar, online, lastSeen, searchable)
@@ -642,12 +661,61 @@ private fun BlueChatAuthenticatedShell(
                         }
                     }
 
-                    AnimatedContent(
-                        targetState = selectedTab,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "tab_transition",
-                        modifier = Modifier.weight(1f).fillMaxHeight()
-                    ) { tab ->
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        var verifyBannerDismissed by remember { mutableStateOf(false) }
+                        var verifyRefreshTick by remember { mutableIntStateOf(0) }
+                        val authUser = remember(verifyRefreshTick, currentUserId) { Firebase.auth.currentUser }
+                        val needsEmailVerification = authUser != null &&
+                            authUser.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID } &&
+                            !authUser.isEmailVerified &&
+                            !verifyBannerDismissed
+                        if (needsEmailVerification) {
+                            val verifyStrings = remember(appLanguage) { BlueChatStrings.get(appLanguage) }
+                            GlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.MarkEmailUnread, null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(verifyStrings.verifyEmailBannerTitle, style = MaterialTheme.typography.labelLarge)
+                                        Text(verifyStrings.verifyEmailBannerBody, style = MaterialTheme.typography.bodySmall)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    sendEmailVerificationLink()
+                                                        .onSuccess { snackbarHostState.showSnackbar("Verification link sent!") }
+                                                        .onFailure { snackbarHostState.showSnackbar(BlueChatStrings.mapAuthError(it, appLanguage)) }
+                                                }
+                                            }) { Text(verifyStrings.resendVerification) }
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    reloadCurrentUser()
+                                                    verifyRefreshTick += 1
+                                                }
+                                            }) { Text(verifyStrings.checkVerified) }
+                                        }
+                                    }
+                                    IconButton(onClick = { verifyBannerDismissed = true }) {
+                                        Icon(Icons.Filled.Close, contentDescription = verifyStrings.close)
+                                    }
+                                }
+                            }
+                        }
+
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "tab_transition",
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) { tab ->
                         when (tab) {
                             0 -> ChatsListScreen(
                                 currentUserId = currentUserId,
@@ -781,6 +849,7 @@ private fun BlueChatAuthenticatedShell(
                                 onResetChat = { socialVm.resetAiChat() }
                             )
                         }
+                    }
                     }
                 }
             }

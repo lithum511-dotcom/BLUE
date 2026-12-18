@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.QrCode2
@@ -62,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.core.BlueChatStrings
 import com.example.core.CryptoUtils
 import com.example.core.MediaUtils
 import com.example.core.SriLankaPhoneUtils
@@ -74,6 +76,7 @@ import com.example.data.model.UiState
 import com.example.data.model.UserDirectoryEntry
 import com.example.data.model.UserPrivateAccount
 import com.example.data.model.UserSession
+import com.example.ui.components.AccountSecurityPanel
 import com.example.ui.components.GlassCard
 import com.example.ui.components.QrIdentityCard
 import com.example.ui.components.UserAvatarBadge
@@ -92,6 +95,7 @@ fun SettingsAndAdminScreen(
     sessions: List<UserSession>,
     blockedUsers: List<BlockedUser>,
     darkThemeOverride: Boolean?,
+    appLanguage: String = "en",
     appLockEnabled: Boolean,
     isAdmin: Boolean,
     adminUsersState: UiState<List<UserDirectoryEntry>>,
@@ -100,6 +104,8 @@ fun SettingsAndAdminScreen(
     storiesState: UiState<List<StoryUpdate>>,
     systemConfig: SystemConfig?,
     onSetThemeMode: (Boolean?) -> Unit,
+    onSetAppLanguage: (String) -> Unit = {},
+    onCredentialsChanged: () -> Unit = {},
     onSetAppLockPin: (String?) -> Unit,
     onUpdateProfile: (displayName: String, username: String, bio: String, avatarData: String?, online: Boolean, lastSeen: String, searchable: Boolean) -> Unit,
     onUpdatePrivacy: (phone: String?, twoFa: Boolean, pinHash: String?, disappearingHours: Long, readReceipts: Boolean, lastSeenEnabled: Boolean) -> Unit,
@@ -214,7 +220,12 @@ fun SettingsAndAdminScreen(
                         GlassCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    UserAvatarBadge(displayName = displayName.ifBlank { "Blue" }, online = online, size = 60.dp)
+                                    UserAvatarBadge(
+                                        displayName = displayName.ifBlank { "Blue" },
+                                        avatarBase64 = myProfile?.avatarData,
+                                        online = online,
+                                        size = 60.dp
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(displayName.ifBlank { "Blue User" }, style = MaterialTheme.typography.titleLarge)
                                         Text("@${username.ifBlank { "blueuser" }}", style = MaterialTheme.typography.bodyMedium, color = CyanGlow)
@@ -286,6 +297,30 @@ fun SettingsAndAdminScreen(
                             }
                         }
                     }
+
+                    item {
+                        val uiStrings = remember(appLanguage) { BlueChatStrings.get(appLanguage) }
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Filled.Language, null, tint = CyanGlow)
+                                    Text(uiStrings.languageLabel, style = MaterialTheme.typography.titleMedium)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = appLanguage != "si",
+                                        onClick = { onSetAppLanguage("en") },
+                                        label = { Text("English") }
+                                    )
+                                    FilterChip(
+                                        selected = appLanguage == "si",
+                                        onClick = { onSetAppLanguage("si") },
+                                        label = { Text("සිංහල (Sinhala)") }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -297,6 +332,13 @@ fun SettingsAndAdminScreen(
                     contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 96.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item {
+                        AccountSecurityPanel(
+                            language = appLanguage,
+                            onCredentialsChanged = onCredentialsChanged
+                        )
+                    }
+
                     item {
                         GlassCard(modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
