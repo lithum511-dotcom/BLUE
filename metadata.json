@@ -1,0 +1,6 @@
+{
+  "name": "Blue Chat",
+  "description": "Next-generation messaging super app with real-time chats, Blue AI assistant, Sinhala/English/Singlish translation, stories, channels, and privacy controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

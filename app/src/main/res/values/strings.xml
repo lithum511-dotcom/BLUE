@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Blue Chat</string>
+    <string name="app_tagline">CONNECT. CHAT. SHARE.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="tab_chats">Chats</string>
+    <string name="tab_stories">Stories</string>
+    <string name="tab_calls">Calls</string>
+    <string name="tab_blue_ai">Blue AI</string>
+    <string name="tab_settings">More</string>
+</resources>

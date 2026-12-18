@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-bluechat-fc939736-294b-42aa-9d30-924f431d95d3</string>
+    <string name="recaptcha_site_key" translatable="false">6LcSd0ouAAAAAC0pJqPWl5awC6y3SlLO0IyvJQRy</string>
+</resources>
